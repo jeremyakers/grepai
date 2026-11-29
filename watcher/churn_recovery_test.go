@@ -132,4 +132,45 @@ func TestChmodRegistersDirectoryAfterPermissionRecovers(t *testing.T) {
 	if !added[locked] {
 		t.Fatal("recovered directory was not registered")
 	}
+	// And it is reconciled so files removed while it was unreadable are forgotten.
+	w.flush()
+	select {
+	case event := <-w.Events():
+		if event.Type != EventReconcile || event.Path != filepath.Join("incoming", "locked") || !event.IsDir {
+			t.Fatalf("event = %#v, want reconcile of recovered directory", event)
+		}
+	default:
+		t.Fatal("recovered directory was not reconciled")
+	}
+}
+
+func TestChmodRegistersPathWhoseCreateStatWasDenied(t *testing.T) {
+	// Given a created directory whose stat was denied.
+	root := t.TempDir()
+	w := newTestWatcher(t, root)
+	defer w.Close()
+	created := filepath.Join(root, "acl-protected")
+	if err := os.Mkdir(created, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	w.statPath = func(string) (os.FileInfo, error) {
+		return nil, &os.PathError{Op: "stat", Path: created, Err: syscall.EACCES}
+	}
+	added := map[string]bool{}
+	w.addWatch = func(path string) error { added[path] = true; return nil }
+	if err := w.handleEvent(fsnotify.Event{Name: created, Op: fsnotify.Create}); err != nil {
+		t.Fatal(err)
+	}
+
+	// When access is granted.
+	w.statPath = os.Stat
+	err := w.handleEvent(fsnotify.Event{Name: created, Op: fsnotify.Chmod})
+
+	// Then the directory is registered.
+	if err != nil {
+		t.Fatalf("handleEvent(chmod) error = %v", err)
+	}
+	if !added[created] {
+		t.Fatal("stat-denied directory was not registered after access was granted")
+	}
 }

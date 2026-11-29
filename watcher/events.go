@@ -133,6 +133,10 @@ func (w *Watcher) handleEvent(event fsnotify.Event) error {
 		if err := w.addRecursiveWithFiles(event.Name, false, true); err != nil {
 			return &FatalError{Operation: "register recovered directory", Path: event.Name, Cause: err}
 		}
+		// Files deleted while it was unreadable still need forgetting.
+		if info, err := w.statPath(event.Name); err == nil && info.IsDir() {
+			w.debounceEvent(FileEvent{Type: EventReconcile, Path: relPath, IsDir: true})
+		}
 		return nil
 	}
 
@@ -147,6 +151,7 @@ func (w *Watcher) handleEvent(event fsnotify.Event) error {
 			}
 			if os.IsPermission(err) {
 				log.Printf("Skipping unreadable path %s: %v", event.Name, err)
+				w.markUnreadable(event.Name)
 				return nil
 			}
 			return &FatalError{Operation: "stat created path", Path: event.Name, Cause: err}

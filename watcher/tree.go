@@ -89,12 +89,18 @@ func (w *Watcher) addRecursiveWithFiles(root string, rootRequired, emitFiles boo
 func (w *Watcher) skipUnreadable(path string, d fs.DirEntry, err error) error {
 	log.Printf("Skipping unreadable path %s: %v", path, err)
 	if d != nil && d.IsDir() {
-		w.directoriesMu.Lock()
-		w.unreadable[filepath.Clean(path)] = struct{}{}
-		w.directoriesMu.Unlock()
+		w.markUnreadable(path)
 		return filepath.SkipDir
 	}
 	return nil
+}
+
+// markUnreadable remembers a path skipped for permissions so a later Chmod
+// can register it.
+func (w *Watcher) markUnreadable(path string) {
+	w.directoriesMu.Lock()
+	w.unreadable[filepath.Clean(path)] = struct{}{}
+	w.directoriesMu.Unlock()
 }
 
 // takeUnreadable reports whether path was skipped as unreadable and forgets
