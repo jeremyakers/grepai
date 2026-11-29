@@ -49,7 +49,9 @@ func TestRuntimeVanishedDirectoryAddENOENTIsIgnored(t *testing.T) {
 }
 
 func TestCreateStatFailuresPublishFatal(t *testing.T) {
-	for _, cause := range []error{syscall.EACCES, syscall.EIO} {
+	// Permission denial is skipped (see TestCreateStatPermissionDeniedIsSkipped);
+	// other stat failures still stop the watcher.
+	for _, cause := range []error{syscall.EIO} {
 		t.Run(cause.Error(), func(t *testing.T) {
 			root := t.TempDir()
 			w := newTestWatcher(t, root)
@@ -230,11 +232,14 @@ func TestUnderlyingFSNotifyErrorPublishesFatalAndStops(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer w.Close()
-	backendErrors <- fsnotify.ErrEventOverflow
+	// Overflow is recoverable (see TestBackendOverflowReconcilesRootWithoutFatal);
+	// any other backend error still stops the watcher.
+	backendFailure := errors.New("backend failure")
+	backendErrors <- backendFailure
 	err := <-w.Errors()
 	var fatalErr *FatalError
-	if !errors.As(err, &fatalErr) || !errors.Is(err, fsnotify.ErrEventOverflow) {
-		t.Fatalf("Errors() = %T %v, want overflow FatalError", err, err)
+	if !errors.As(err, &fatalErr) || !errors.Is(err, backendFailure) {
+		t.Fatalf("Errors() = %T %v, want backend FatalError", err, err)
 	}
 	<-w.processingDone
 }

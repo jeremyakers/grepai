@@ -3,6 +3,7 @@ package watcher
 import (
 	"fmt"
 	"io/fs"
+	"log"
 	"os"
 	"path/filepath"
 )
@@ -31,6 +32,9 @@ func (w *Watcher) addRecursiveWithFiles(root string, rootRequired, emitFiles boo
 		if err != nil {
 			if os.IsNotExist(err) && (!rootRequired || filepath.Clean(path) != filepath.Clean(root)) {
 				return nil
+			}
+			if os.IsPermission(err) && filepath.Clean(path) != filepath.Clean(w.root) {
+				return w.skipUnreadable(path, d, err)
 			}
 			return &RegistrationError{Operation: "walk watch tree", Path: path, Cause: err}
 		}
@@ -61,6 +65,9 @@ func (w *Watcher) addRecursiveWithFiles(root string, rootRequired, emitFiles boo
 				if os.IsNotExist(addErr) && (!rootRequired || filepath.Clean(path) != filepath.Clean(root)) {
 					return nil
 				}
+				if os.IsPermission(addErr) && filepath.Clean(path) != filepath.Clean(w.root) {
+					return w.skipUnreadable(path, d, addErr)
+				}
 				return &RegistrationError{Operation: "add watch", Path: path, Cause: addErr}
 			}
 			return nil
@@ -74,4 +81,15 @@ func (w *Watcher) addRecursiveWithFiles(root string, rootRequired, emitFiles boo
 		}
 		return nil
 	})
+}
+
+// skipUnreadable leaves a path the watcher cannot read out of coverage. The
+// scanner cannot index beneath it either, so stopping the whole watcher would
+// only trade one unreadable path for a full restart and rescan.
+func (w *Watcher) skipUnreadable(path string, d fs.DirEntry, err error) error {
+	log.Printf("Skipping unreadable path %s: %v", path, err)
+	if d != nil && d.IsDir() {
+		return filepath.SkipDir
+	}
+	return nil
 }

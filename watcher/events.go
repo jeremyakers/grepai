@@ -2,7 +2,9 @@ package watcher
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -36,10 +38,29 @@ func (w *Watcher) processEvents(ctx context.Context) {
 				}
 				return
 			}
+			if errors.Is(err, fsnotify.ErrEventOverflow) {
+				if err := w.recoverFromOverflow(); err != nil {
+					w.publishFatal(err)
+					return
+				}
+				continue
+			}
 			w.publishFatal(&FatalError{Operation: "process filesystem events", Path: w.root, Cause: err})
 			return
 		}
 	}
+}
+
+// recoverFromOverflow handles a kernel event-queue overflow. Some events were
+// lost, so directories created during the gap are registered again and the
+// whole project is reconciled in place; the process keeps running.
+func (w *Watcher) recoverFromOverflow() error {
+	log.Printf("Filesystem event queue overflowed for %s; reconciling project", w.root)
+	if err := w.addRecursive(w.root, false); err != nil {
+		return &FatalError{Operation: "re-register after event overflow", Path: w.root, Cause: err}
+	}
+	w.debounceEvent(FileEvent{Type: EventReconcile, Path: ".", IsDir: true})
+	return nil
 }
 
 func (w *Watcher) publishFatal(err error) {
@@ -92,6 +113,10 @@ func (w *Watcher) handleEvent(event fsnotify.Event) error {
 		info, err := w.statPath(event.Name)
 		if err != nil {
 			if os.IsNotExist(err) {
+				return nil
+			}
+			if os.IsPermission(err) {
+				log.Printf("Skipping unreadable path %s: %v", event.Name, err)
 				return nil
 			}
 			return &FatalError{Operation: "stat created path", Path: event.Name, Cause: err}

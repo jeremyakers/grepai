@@ -86,6 +86,11 @@ func loadScopedIgnoreMatchers(projectRoot, scanRoot string, extraDirs []string, 
 			if os.IsNotExist(err) {
 				return nil
 			}
+			// An unreadable directory can contribute no readable ignore
+			// files, and the scanner cannot index beneath it either.
+			if os.IsPermission(err) && info != nil && info.IsDir() {
+				return filepath.SkipDir
+			}
 			return err
 		}
 		if info.IsDir() {
