@@ -47,6 +47,35 @@ func TestBackendOverflowReconcilesRootWithoutFatal(t *testing.T) {
 	}
 }
 
+func TestBackendOverflowRegistersDirectoriesCreatedDuringGap(t *testing.T) {
+	// Given a directory created while the kernel queue was overflowing, so
+	// its create event was lost and it has no watch yet.
+	root := t.TempDir()
+	w := newTestWatcher(t, root)
+	defer w.Close()
+	backendErrors := make(chan error)
+	w.backendEvents, w.backendErrors = make(chan fsnotify.Event), backendErrors
+	if err := w.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	gap := filepath.Join(root, "created-during-gap")
+	if err := os.Mkdir(gap, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	// When the backend reports overflow.
+	backendErrors <- fsnotify.ErrEventOverflow
+	receiveChurnEvent(t, w)
+
+	// Then the missed directory is registered for future events.
+	w.directoriesMu.Lock()
+	_, registered := w.registered[gap]
+	w.directoriesMu.Unlock()
+	if !registered {
+		t.Fatal("directory created during overflow gap was not registered")
+	}
+}
+
 func TestCreateStatPermissionDeniedIsSkipped(t *testing.T) {
 	// Given a created path the watcher cannot stat.
 	root := t.TempDir()
