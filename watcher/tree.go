@@ -89,7 +89,23 @@ func (w *Watcher) addRecursiveWithFiles(root string, rootRequired, emitFiles boo
 func (w *Watcher) skipUnreadable(path string, d fs.DirEntry, err error) error {
 	log.Printf("Skipping unreadable path %s: %v", path, err)
 	if d != nil && d.IsDir() {
+		w.directoriesMu.Lock()
+		w.unreadable[filepath.Clean(path)] = struct{}{}
+		w.directoriesMu.Unlock()
 		return filepath.SkipDir
 	}
 	return nil
+}
+
+// takeUnreadable reports whether path was skipped as unreadable and forgets
+// it, so a permission change triggers exactly one registration attempt.
+func (w *Watcher) takeUnreadable(path string) bool {
+	path = filepath.Clean(path)
+	w.directoriesMu.Lock()
+	defer w.directoriesMu.Unlock()
+	if _, ok := w.unreadable[path]; !ok {
+		return false
+	}
+	delete(w.unreadable, path)
+	return true
 }

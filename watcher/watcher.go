@@ -48,6 +48,7 @@ type Watcher struct {
 
 	directories   map[string]struct{}
 	registered    map[string]struct{}
+	unreadable    map[string]struct{} // directories skipped for permissions
 	directoriesMu sync.Mutex
 
 	pending          map[string]FileEvent
@@ -93,7 +94,7 @@ func NewWatcher(root string, ignore *indexer.IgnoreMatcher, debounceMs int, opts
 		debounceMs: debounceMs,
 		events:     make(chan FileEvent, 100), errors: make(chan error, 1), done: make(chan struct{}),
 		pending: make(map[string]FileEvent), reconcilePending: make(map[string]FileEvent),
-		directories: make(map[string]struct{}), registered: make(map[string]struct{}), flushReady: make(chan struct{}, 1),
+		directories: make(map[string]struct{}), registered: make(map[string]struct{}), unreadable: make(map[string]struct{}), flushReady: make(chan struct{}, 1),
 	}
 	for _, opt := range opts {
 		opt(w)
