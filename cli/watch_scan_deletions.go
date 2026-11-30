@@ -1,8 +1,6 @@
 package cli
 
 import (
-	"errors"
-	"io/fs"
 	"log"
 	"os"
 	"path/filepath"
@@ -19,7 +17,8 @@ import (
 func queueFilesRemovedDuringScan(root string, files []indexer.FileMeta, queue func(string)) {
 	missing := 0
 	for _, file := range files {
-		if _, err := os.Lstat(filepath.Join(root, file.Path)); errors.Is(err, fs.ErrNotExist) {
+		// A directory now at the path is forgotten by the delete handler too.
+		if info, err := os.Lstat(filepath.Join(root, file.Path)); watchPathAbsent(err) || (err == nil && info.IsDir()) {
 			queue(file.Path)
 			missing++
 		}
