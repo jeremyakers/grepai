@@ -10,6 +10,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - **Faster, Conservative Watch Startup**: Warm startup now loads compact vector metadata and GOB symbol fingerprints in bulk, uses exact per-file modification times to avoid unchanged content reads, retries documents missing chunks, and safely reconciles files deleted while the watcher was offline (#216). Legacy timestamps are verified once before receiving exact metadata, and unreadable or unavailable paths are preserved rather than treated as deleted.
+- **Live Directory Cleanup**: The running watcher now indexes supported files in populated directories moved into a project, removes vector and symbol records for every indexed descendant of directories deleted or moved out, and releases watches for moved-out subtrees. Cleanup respects directory path boundaries, preserves entries when filesystem checks fail, includes zero-symbol GOB entries, and reads every Qdrant inventory page.
+
+### Changed
+
+- Batch Ollama indexing requests through the modern `/api/embed` endpoint, with bounded request sizes and automatic fallback for older servers that only provide `/api/embeddings` (#314).
 
 ## [0.37.0] - 2026-09-10
 
