@@ -1105,6 +1105,7 @@ func watchProjectWithEventObserverLocked(ctx, startupCtx context.Context, projec
 		abortWatcherClose = abortStores
 		return fmt.Errorf("failed to start watcher for %s: %w", projectRoot, err)
 	}
+	queueFilesRemovedDuringScan(projectRoot, stats.ScannedFiles, w.QueueDelete)
 	if !mutationFence.addWatcher(w) {
 		abortStores = true
 		abortWatcherClose = true
@@ -3011,6 +3012,7 @@ func initializeWorkspaceRuntime(ctx context.Context, ws *config.Workspace, proje
 		}
 		return nil, nil, fmt.Errorf("failed to start watcher: %w", err)
 	}
+	queueFilesRemovedDuringScan(project.Path, stats.ScannedFiles, w.QueueDelete)
 
 	runtime := &workspaceProjectRuntime{
 		project:         project,
