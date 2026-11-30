@@ -10,6 +10,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - **Live Directory Cleanup**: The running watcher now indexes supported files in populated directories moved into a project, removes vector and symbol records for every indexed descendant of directories deleted or moved out, and releases watches for moved-out subtrees. Cleanup respects directory path boundaries, preserves entries when filesystem checks fail, includes zero-symbol GOB entries, and reads every Qdrant inventory page.
+### Changed
+
+- Batch Ollama indexing requests through the modern `/api/embed` endpoint, with bounded request sizes and automatic fallback for older servers that only provide `/api/embeddings` (#314).
 
 ## [0.37.0] - 2026-09-10
 
