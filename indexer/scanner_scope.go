@@ -98,11 +98,7 @@ func (s *Scanner) scanMetadata(root string, preserveErrors, regularOnly bool) ([
 			return nil
 		}
 
-		files = append(files, FileMeta{
-			Path:    relPath,
-			Size:    info.Size(),
-			ModTime: info.ModTime().Unix(),
-		})
+		files = append(files, FileMeta{Path: relPath, Size: info.Size(), ModTime: info.ModTime().Unix(), ObservedModTime: info.ModTime()})
 
 		return nil
 	})
