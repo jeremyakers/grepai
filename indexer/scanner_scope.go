@@ -35,6 +35,11 @@ func (s *Scanner) scanMetadata(root string, preserveErrors, regularOnly bool) ([
 	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			if preserveErrors {
+				// An unreadable subdirectory is skipped; callers preserve
+				// the index entries they can no longer verify beneath it.
+				if os.IsPermission(err) && d != nil && d.IsDir() && path != root {
+					return filepath.SkipDir
+				}
 				return err
 			}
 			return nil // Skip files we can't access

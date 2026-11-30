@@ -3,6 +3,7 @@ package watcher
 import (
 	"fmt"
 	"io/fs"
+	"log"
 	"os"
 	"path/filepath"
 )
@@ -31,6 +32,9 @@ func (w *Watcher) addRecursiveWithFiles(root string, rootRequired, emitFiles boo
 		if err != nil {
 			if os.IsNotExist(err) && (!rootRequired || filepath.Clean(path) != filepath.Clean(root)) {
 				return nil
+			}
+			if os.IsPermission(err) && filepath.Clean(path) != filepath.Clean(w.root) {
+				return w.skipUnreadable(path, d, err)
 			}
 			return &RegistrationError{Operation: "walk watch tree", Path: path, Cause: err}
 		}
@@ -61,6 +65,9 @@ func (w *Watcher) addRecursiveWithFiles(root string, rootRequired, emitFiles boo
 				if os.IsNotExist(addErr) && (!rootRequired || filepath.Clean(path) != filepath.Clean(root)) {
 					return nil
 				}
+				if os.IsPermission(addErr) && filepath.Clean(path) != filepath.Clean(w.root) {
+					return w.skipUnreadable(path, d, addErr)
+				}
 				return &RegistrationError{Operation: "add watch", Path: path, Cause: addErr}
 			}
 			return nil
@@ -74,4 +81,37 @@ func (w *Watcher) addRecursiveWithFiles(root string, rootRequired, emitFiles boo
 		}
 		return nil
 	})
+}
+
+// skipUnreadable leaves a path the watcher cannot read out of coverage. The
+// scanner cannot index beneath it either, so stopping the whole watcher would
+// only trade one unreadable path for a full restart and rescan.
+func (w *Watcher) skipUnreadable(path string, d fs.DirEntry, err error) error {
+	log.Printf("Skipping unreadable path %s: %v", path, err)
+	if d != nil && d.IsDir() {
+		w.markUnreadable(path)
+		return filepath.SkipDir
+	}
+	return nil
+}
+
+// markUnreadable remembers a path skipped for permissions so a later Chmod
+// can register it.
+func (w *Watcher) markUnreadable(path string) {
+	w.directoriesMu.Lock()
+	w.unreadable[filepath.Clean(path)] = struct{}{}
+	w.directoriesMu.Unlock()
+}
+
+// takeUnreadable reports whether path was skipped as unreadable and forgets
+// it, so a permission change triggers exactly one registration attempt.
+func (w *Watcher) takeUnreadable(path string) bool {
+	path = filepath.Clean(path)
+	w.directoriesMu.Lock()
+	defer w.directoriesMu.Unlock()
+	if _, ok := w.unreadable[path]; !ok {
+		return false
+	}
+	delete(w.unreadable, path)
+	return true
 }

@@ -2,7 +2,9 @@ package watcher
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -36,8 +38,48 @@ func (w *Watcher) processEvents(ctx context.Context) {
 				}
 				return
 			}
+			if errors.Is(err, fsnotify.ErrEventOverflow) {
+				if err := w.recoverFromOverflow(); err != nil {
+					w.publishFatal(err)
+					return
+				}
+				continue
+			}
 			w.publishFatal(&FatalError{Operation: "process filesystem events", Path: w.root, Cause: err})
 			return
+		}
+	}
+}
+
+// recoverFromOverflow handles a kernel event-queue overflow. Some events were
+// lost, so directories created during the gap are registered again and the
+// whole project is reconciled in place; the process keeps running.
+func (w *Watcher) recoverFromOverflow() error {
+	log.Printf("Filesystem event queue overflowed for %s; reconciling project", w.root)
+	// Lost events may include ignore-file edits, so reload policy first.
+	if err := w.refreshIgnore("."); err != nil {
+		return &FatalError{Operation: "refresh ignore policy after event overflow", Path: w.root, Cause: err}
+	}
+	// The root removal itself may have been lost; require it so that case
+	// still fails instead of running with no watches.
+	if err := w.addRecursive(w.root, true); err != nil {
+		return &FatalError{Operation: "re-register after event overflow", Path: w.root, Cause: err}
+	}
+	w.pruneVanishedDirectories()
+	w.debounceEvent(FileEvent{Type: EventReconcile, Path: ".", IsDir: true})
+	return nil
+}
+
+// pruneVanishedDirectories drops tracked directories whose removal events
+// were lost, so their identity is not retained for reused paths.
+func (w *Watcher) pruneVanishedDirectories() {
+	w.directoriesMu.Lock()
+	defer w.directoriesMu.Unlock()
+	for path := range w.directories {
+		if _, err := os.Lstat(path); os.IsNotExist(err) {
+			delete(w.directories, path)
+			delete(w.registered, path)
+			delete(w.unreadable, path)
 		}
 	}
 }
@@ -85,6 +127,19 @@ func (w *Watcher) handleEvent(event fsnotify.Event) error {
 		return nil
 	}
 
+	if event.Has(fsnotify.Chmod) && w.takeUnreadable(event.Name) {
+		// A directory skipped for permissions became accessible; no Create
+		// will follow, so register it now.
+		if err := w.addRecursiveWithFiles(event.Name, false, true); err != nil {
+			return &FatalError{Operation: "register recovered directory", Path: event.Name, Cause: err}
+		}
+		// Files deleted while it was unreadable still need forgetting.
+		if info, err := w.statPath(event.Name); err == nil && info.IsDir() {
+			w.debounceEvent(FileEvent{Type: EventReconcile, Path: relPath, IsDir: true})
+		}
+		return nil
+	}
+
 	if event.Has(fsnotify.Create) {
 		if w.ignore.CanSkipDirWithoutRefresh(relPath) {
 			return nil
@@ -92,6 +147,11 @@ func (w *Watcher) handleEvent(event fsnotify.Event) error {
 		info, err := w.statPath(event.Name)
 		if err != nil {
 			if os.IsNotExist(err) {
+				return nil
+			}
+			if os.IsPermission(err) {
+				log.Printf("Skipping unreadable path %s: %v", event.Name, err)
+				w.markUnreadable(event.Name)
 				return nil
 			}
 			return &FatalError{Operation: "stat created path", Path: event.Name, Cause: err}

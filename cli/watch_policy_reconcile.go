@@ -82,6 +82,9 @@ func reconcilePolicyDirectory(ctx context.Context, projectRoot, directory string
 			actions = append(actions, directoryAction{kind: directoryActionForgetIndex, event: watcher.FileEvent{Type: watcher.EventDelete, Path: path}})
 		case watchPathAbsent(err):
 			actions = append(actions, directoryAction{kind: directoryActionDispatch, event: watcher.FileEvent{Type: watcher.EventDelete, Path: path}})
+		case os.IsPermission(err):
+			// Beneath an unreadable directory: its state cannot be checked,
+			// so keep the existing index entry.
 		default:
 			return fmt.Errorf("stat indexed path %s: %w", path, err)
 		}
