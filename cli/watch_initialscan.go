@@ -220,12 +220,7 @@ func indexInitialSymbols(ctx context.Context, idx *indexer.Indexer, scanner *ind
 		if err := ctx.Err(); err != nil {
 			return count, changes, err
 		}
-		if saver, ok := symbolStore.(signatureSaver); ok {
-			err = saver.SaveFileWithSignature(ctx, info.Path, info.Hash, extractor.Version(), symbols, refs)
-		} else {
-			err = symbolStore.SaveFile(ctx, info.Path, symbols, refs)
-		}
-		if err != nil {
+		if err := symbolStore.SaveFileWithSignature(ctx, info.Path, info.Hash, extractor.Version(), symbols, refs); err != nil {
 			return count, changes, fmt.Errorf("save symbols for %s: %w", info.Path, err)
 		}
 		count += len(symbols)

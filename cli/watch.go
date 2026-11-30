@@ -682,7 +682,7 @@ func startRPGRealtimeWorkers(ctx context.Context, mutationFence *watchMutationFe
 }
 
 //nolint:unused // Retained for upcoming watch-loop refactor across fg/bg modes.
-func runWatchLoop(ctx context.Context, st store.VectorStore, symbolStore *trace.GOBSymbolStore, w watchSource, idx *indexer.Indexer, scanner *indexer.Scanner, extractor *trace.RegexExtractor, tracedLanguages []string, projectRoot string, cfg *config.Config, isBackgroundChild bool, processors ...*framework.ProcessorRegistry) error {
+func runWatchLoop(ctx context.Context, st store.VectorStore, symbolStore trace.SymbolStore, w watchSource, idx *indexer.Indexer, scanner *indexer.Scanner, extractor *trace.RegexExtractor, tracedLanguages []string, projectRoot string, cfg *config.Config, isBackgroundChild bool, processors ...*framework.ProcessorRegistry) error {
 	// Handle signals
 	sigChan := make(chan os.Signal, 1)
 	signal.Notify(sigChan, syscall.SIGINT, syscall.SIGTERM)
@@ -962,11 +962,14 @@ func watchProjectWithEventObserverAndFence(ctx context.Context, projectRoot stri
 	idx := indexer.NewIndexer(projectRoot, st, emb, chunker, scanner, cfg.Watch.LastIndexTime, processorRegistry)
 
 	// Initialize symbol store and extractor
-	symbolStore := trace.NewGOBSymbolStore(config.GetSymbolIndexPath(projectRoot))
-	if err := symbolStore.Load(startupCtx); err != nil {
-		log.Printf("Warning: failed to load symbol index for %s: %v", projectRoot, err)
+	symbolStore, err := trace.NewSymbolStore(startupCtx, cfg, projectRoot)
+	if err != nil {
+		return err
 	}
 	defer func() { closeWithMutationFence(ctx, mutationFence, &abortStores, symbolStore.Close) }()
+	if err := runAfterWatcherSymbolLoad(startupCtx, cfg.Trace.StoreBackend, projectRoot, symbolStore, nil); err != nil {
+		return err
+	}
 	if err := startupCtx.Err(); err != nil {
 		return context.Cause(startupCtx)
 	}
@@ -1160,7 +1163,7 @@ func emitInitialStatsSnapshot(ctx context.Context, vectorStore store.VectorStore
 	}
 }
 
-func runProjectWatchLoop(ctx context.Context, st store.VectorStore, symbolStore *trace.GOBSymbolStore, w watchSource, idx *indexer.Indexer, scanner *indexer.Scanner, extractor *trace.RegexExtractor, rpgEncoder *rpg.RPGEncoder, rpgStore rpg.RPGStore, tracedLanguages []string, projectRoot string, cfg *config.Config, onEvent watchEventObserver, onActivity watchActivityObserver, onStats watchStatsObserver, onFatal func(), processors ...*framework.ProcessorRegistry) error {
+func runProjectWatchLoop(ctx context.Context, st store.VectorStore, symbolStore trace.SymbolStore, w watchSource, idx *indexer.Indexer, scanner *indexer.Scanner, extractor *trace.RegexExtractor, rpgEncoder *rpg.RPGEncoder, rpgStore rpg.RPGStore, tracedLanguages []string, projectRoot string, cfg *config.Config, onEvent watchEventObserver, onActivity watchActivityObserver, onStats watchStatsObserver, onFatal func(), processors ...*framework.ProcessorRegistry) error {
 	mutationFence := newWatchMutationFence()
 	if !mutationFence.addWatcher(w) {
 		return errWatchMutationAdmissionClosed
@@ -1169,7 +1172,7 @@ func runProjectWatchLoop(ctx context.Context, st store.VectorStore, symbolStore 
 	return runProjectWatchLoopWithFence(ctx, st, symbolStore, w, idx, scanner, extractor, rpgEncoder, rpgStore, tracedLanguages, projectRoot, cfg, onEvent, onActivity, onStats, onFatal, mutationFence, processors...)
 }
 
-func runProjectWatchLoopWithFence(ctx context.Context, st store.VectorStore, symbolStore *trace.GOBSymbolStore, w watchSource, idx *indexer.Indexer, scanner *indexer.Scanner, extractor *trace.RegexExtractor, rpgEncoder *rpg.RPGEncoder, rpgStore rpg.RPGStore, tracedLanguages []string, projectRoot string, cfg *config.Config, onEvent watchEventObserver, onActivity watchActivityObserver, onStats watchStatsObserver, onFatal func(), mutationFence *watchMutationFence, processors ...*framework.ProcessorRegistry) error {
+func runProjectWatchLoopWithFence(ctx context.Context, st store.VectorStore, symbolStore trace.SymbolStore, w watchSource, idx *indexer.Indexer, scanner *indexer.Scanner, extractor *trace.RegexExtractor, rpgEncoder *rpg.RPGEncoder, rpgStore rpg.RPGStore, tracedLanguages []string, projectRoot string, cfg *config.Config, onEvent watchEventObserver, onActivity watchActivityObserver, onStats watchStatsObserver, onFatal func(), mutationFence *watchMutationFence, processors ...*framework.ProcessorRegistry) error {
 	persistTicker := time.NewTicker(30 * time.Second)
 	defer persistTicker.Stop()
 	fatalMonitorCtx, stopFatalMonitor := context.WithCancel(ctx)
@@ -2539,7 +2542,7 @@ func runWorkspaceWatchForeground(logDir string, ws *config.Workspace) error {
 
 	runtimes, watchers, err := initializeWorkspaceRuntimes(ctx, ws, emb, st, isBackgroundChild, initializeWorkspaceRuntime)
 	if err != nil {
-		abortStores = isFatalWatcherError(err)
+		abortStores = isFatalWatcherError(err) || isRequiredSymbolStoreInitError(err)
 		return err
 	}
 
@@ -2629,7 +2632,7 @@ func runWorkspaceWatchForeground(logDir string, ws *config.Workspace) error {
 	if !isBackgroundChild {
 		fmt.Printf("\nWatching %d projects for changes... (Press Ctrl+C to stop)\n", len(runtimes))
 	} else {
-		log.Printf("Watching %d projects for changes...", len(runtimes))
+		log.Printf("Watching %d projects for changes...", len(runtimes)) //nolint:gosec // G706: only an integer length is formatted; it cannot inject log lines.
 	}
 
 	persistTicker := time.NewTicker(30 * time.Second)
@@ -2686,7 +2689,7 @@ type workspaceProjectRuntime struct {
 	scanner         *indexer.Scanner
 	extractor       *trace.RegexExtractor
 	processor       *framework.ProcessorRegistry
-	symbolStore     *trace.GOBSymbolStore
+	symbolStore     trace.SymbolStore
 	rpgEncoder      *rpg.RPGEncoder
 	rpgStore        rpg.RPGStore
 	vectorStore     store.VectorStore
@@ -2725,19 +2728,24 @@ func initializeWorkspaceRuntime(ctx context.Context, ws *config.Workspace, proje
 	}
 	idx := indexer.NewIndexer(project.Path, vectorStore, emb, chunker, scanner, projectCfg.Watch.LastIndexTime, processorRegistry)
 	extractor := trace.NewRegexExtractor()
-	symbolStore := trace.NewGOBSymbolStore(config.GetSymbolIndexPath(project.Path))
-	if err := symbolStore.Load(ctx); err != nil {
-		log.Printf("Warning: failed to load symbol index for %s: %v", project.Path, err)
+	symbolStore, err := trace.NewSymbolStoreWithWorkspace(ctx, projectCfg, project.Path, &ws.Store)
+	if err != nil {
+		return nil, nil, &requiredSymbolStoreInitError{
+			cause: fmt.Errorf("failed to create symbol store for %s: %w", project.Path, err),
+		}
 	}
-
 	tracedLanguages := projectCfg.Trace.EnabledLanguages
 	if len(tracedLanguages) == 0 {
 		tracedLanguages = config.DefaultConfig().Trace.EnabledLanguages
 	}
 
-	stats, err := runInitialScan(ctx, idx, scanner, extractor, symbolStore, tracedLanguages, projectCfg.Watch.LastIndexTime, isBackgroundChild, nil, nil, processorRegistry)
+	var stats *indexer.IndexStats
+	err = initializeWorkspaceSymbolStore(ctx, projectCfg.Trace.StoreBackend, project.Path, symbolStore, func() error {
+		var scanErr error
+		stats, scanErr = runInitialScan(ctx, idx, scanner, extractor, symbolStore, tracedLanguages, projectCfg.Watch.LastIndexTime, isBackgroundChild, nil, nil, processorRegistry)
+		return scanErr
+	})
 	if err != nil {
-		_ = symbolStore.Close()
 		return nil, nil, err
 	}
 	if stats.FilesIndexed > 0 || stats.ChunksCreated > 0 {

@@ -40,11 +40,12 @@ func (s *failingInitialSignatureStore) SaveFileWithSignature(context.Context, st
 }
 
 func TestRunInitialScanReturnsSymbolSaveErrors(t *testing.T) {
+	// SaveFileWithSignature is a required SymbolStore method, so every store
+	// takes the signature path.
 	for _, tc := range []struct {
 		name      string
 		signature bool
 	}{
-		{name: "SaveFile", signature: false},
 		{name: "SaveFileWithSignature", signature: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
