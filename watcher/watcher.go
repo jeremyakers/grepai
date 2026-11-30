@@ -137,6 +137,12 @@ func (w *Watcher) Start(ctx context.Context) error {
 	return nil
 }
 
+// QueueDelete reports path (relative to the root) as deleted, for removals
+// that happened before the watcher was registered.
+func (w *Watcher) QueueDelete(path string) {
+	w.debounceEvent(FileEvent{Type: EventDelete, Path: path})
+}
+
 func (w *Watcher) Events() <-chan FileEvent { return w.events }
 func (w *Watcher) Errors() <-chan error     { return w.errors }
 
